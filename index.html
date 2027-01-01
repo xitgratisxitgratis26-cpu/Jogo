@@ -12945,8 +12945,15 @@ function x1Mover(e, dt) {
 }
 (function () {
   const b = document.createElement('button');
-  b.className = 'btn'; b.id = 'btn-x1'; b.textContent = '1x1 ONLINE'; b.onclick = x1Tela;
+  b.className = 'btn'; b.id = 'btn-x1';
+  let duelo = false;
+  try { duelo = localStorage.getItem('sobrev_tipo') === 'x1'; } catch (e) {}
+  const mostra = () => { b.textContent = duelo ? 'Modo: 1x1' : 'Modo: Battle Royale'; };
+  b.onclick = () => { duelo = !duelo; try { localStorage.setItem('sobrev_tipo', duelo ? 'x1' : 'br'); } catch (e) {} mostra(); };
+  mostra();
   $('btn-jogar').before(b);
+  // no modo 1x1, o JOGAR abre a sala do duelo em vez da busca do battle royale
+  $('btn-jogar').addEventListener('click', ev => { if (duelo) { ev.stopImmediatePropagation(); x1Tela(); } });
 })();
 
 $('btn-jogar').addEventListener('click', () => {
