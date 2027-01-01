@@ -734,6 +734,7 @@ function closeRankScreen() {
   showTab('Cor');
 }
 function renderRankResult(res) {
+  $('over-rank').style.display = '';
   const info = res.after;
   setBadge('over-rank-ico', info);
   $('over-rank-label').textContent = info.label;
@@ -10304,6 +10305,7 @@ function shot(e, o, d, wk, sMul, muzzle) {
       if (e.isHuman) { hitMarker(); dmgPop(end, dano, cab); }
     }
     tracer(muzzle || o, end, !!hit.e, cab);
+    if (X1 && e.isHuman) { const m = muzzle || o; x1Enviar('tiro', { a: [m.x, m.y, m.z], b: [end.x, end.y, end.z] }); }
     if (hit.e || hit.t < w.range - 0.01) impactFx(end, cab);
   }
 }
@@ -10367,6 +10369,7 @@ const doTime = e => !!e && (e.isHuman || e.ally);
 function damage(t, amt, src) {
   if (!t.alive || (src && src !== t && doTime(src) && doTime(t))) return;
   if (t.down && t.safeT > game.time) return;
+  if (t.remote) { x1Enviar('dano', { amt }); return; }
   if (t.arm > 0) {
     const absorb = Math.min(t.arm, amt * 0.6);
     t.arm -= absorb;
@@ -10894,6 +10897,11 @@ function buscaIniciar(cb) {
     '<div id="busca-t" style="font-size:16px;margin-top:14px">Procurando jogadores reais: 00:00</div>' +
     '<div id="busca-srv" class="small" style="margin-top:8px"></div>' +
     (PARTIDA.PERMITIR_BOTS ? '<button id="busca-bots" class="btn small" style="margin-top:18px">Jogar com bots (teste)</button>' : '');
+  const c = document.createElement('button');
+  c.id = 'busca-x'; c.className = 'btn small'; c.textContent = 'Cancelar busca'; c.style.marginTop = '12px';
+  c.onclick = () => { buscaParar(); el.classList.add('hide'); $('lobby').classList.remove('hide'); };
+  el.appendChild(c);
+  el.style.flexDirection = 'column';
   el.classList.remove('hide');
   buscaInicio = Date.now();
   const t = $('busca-t');
@@ -11060,6 +11068,18 @@ function endMatch(win) {
   if (game.over) return;
   game.over = true;
   game.phase = 'over';
+  if (X1) {
+    if (!win) x1Enviar('morri', {});
+    if (win) showBooyah();
+    endTimer = setTimeout(() => {
+      $('over-t').textContent = win ? 'VITÓRIA!' : 'VOCÊ PERDEU';
+      $('over-s').textContent = 'Duelo 1x1';
+      $('over-k').textContent = '';
+      $('over-rank').style.display = 'none';
+      $('over').classList.remove('hide');
+    }, 900);
+    return;
+  }
   const alive = game.ents.filter(e => e.alive).length;
   const place = win ? 1 : alive + 1;
   const total = game.ents.length;
@@ -11099,6 +11119,7 @@ function showBooyah() {
   }
 }
 function exitToLobby() {
+  x1Sair();
   game.state = 'lobby';
   clearTimeout(endTimer); endTimer = null;
   game.mapOpen = false;
@@ -11429,7 +11450,7 @@ function updateMatch(dt) {
     }
   }
 
-  if (game.phase === 'play') { updateSupply(dt); updateAirdrops(dt); }
+  if (game.phase === 'play' && !X1) { updateSupply(dt); updateAirdrops(dt); }
   for (const e of game.ents) {
     if (!e.alive) {
       e.deadT += dt;
@@ -11454,14 +11475,15 @@ function updateMatch(dt) {
       if (e.isHuman) {
         if (e.inVeh) updateVehicle(e.inVeh, dt);
         else updateHuman(e, dt);
-      } else botAI(e, dt);
+      } else if (e.remote) x1Mover(e, dt);
+      else botAI(e, dt);
     }
     if (e.fire > 0) e.fire -= dt;
     e.ch.root.position.copy(e.pos);
     if (e.state === 'fall' && !e.para && e.fallT < 1) e.ch.root.position.y += Math.sin(e.fallT * Math.PI) * 1.6;
     e.ch.root.rotation.y = e.yaw;
     const d = Math.hypot(e.pos.x - human.pos.x, e.pos.z - human.pos.z);
-    if (!e.isHuman) e.ch.root.visible = e.ally || d < 90 || e.state === 'fall';
+    if (!e.isHuman) e.ch.root.visible = e.remote || e.ally || d < 90 || e.state === 'fall';
     if (e.isHuman) e.ch.root.visible = !e.inVeh;
     const w = e.slots[e.cur];
     e.reloadP = e.reload > 0 && w ? 1 - e.reload / WEAPONS[w.k].reload : -1;
@@ -11498,7 +11520,8 @@ function updateMatch(dt) {
     dr.pivot.rotation.y = -dr.open * 1.4;
     dr.solid.top = dr.open > 0.5 ? -10 : dr.closedTop;
   }
-  if (game.phase === 'play') updateZone(dt);
+  if (game.phase === 'play' && !X1) updateZone(dt);
+  if (X1) x1Estado(dt);
   updateEffects(dt);
   {
     const show = game.phase === 'play' && !human.mao && human.alive && human.state === 'ground' && !human.inVeh && human.slots[human.cur];
@@ -12813,6 +12836,119 @@ function abrirMapas() {
 }
 $('btn-mapa').addEventListener('click', abrirMapas);
 mostraMapa();
+// =====================================================================
+// Duelo 1x1 online (sala com código, mapa CAMPO)
+// =====================================================================
+var X1 = null;
+function x1Enviar(event, dados) { if (X1 && X1.canal) X1.canal.send({ type: 'broadcast', event, payload: dados }); }
+function x1Sair() {
+  const x = X1; if (!x) return;
+  X1 = null;
+  if (x.canal) x.sb.removeChannel(x.canal);
+  if (x.mapaAntes) mapaKey = x.mapaAntes;
+}
+function x1Tela() {
+  const d = document.createElement('div');
+  d.id = 'x1-ov';
+  d.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(5,8,16,.95);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#fff;font:600 15px system-ui,sans-serif;pointer-events:auto';
+  d.innerHTML = '<div>DUELO 1x1 ONLINE</div><button class="btn" id="x1-criar">Criar sala</button>' +
+    '<input id="x1-cod" inputmode="numeric" maxlength="4" placeholder="Código" style="width:120px;text-align:center;font-size:20px;padding:6px">' +
+    '<button class="btn" id="x1-entrar">Entrar na sala</button><div id="x1-msg"></div><button class="btn small" id="x1-x">Cancelar</button>';
+  document.body.appendChild(d);
+  $('x1-criar').onclick = () => x1Conectar(String(1000 + Math.floor(Math.random() * 9000)), true);
+  $('x1-entrar').onclick = () => { const c = $('x1-cod').value.trim(); if (/^\d{4}$/.test(c)) x1Conectar(c, false); else $('x1-msg').textContent = 'Digite os 4 números.'; };
+  $('x1-x').onclick = () => { x1Sair(); d.remove(); };
+}
+function x1Conectar(cod, dono) {
+  x1Sair();
+  const msg = t => { const m = $('x1-msg'); if (m) m.textContent = t; };
+  if (!window.supabase) return msg('Sem conexão com o servidor.');
+  msg('Conectando...');
+  const sb = window.supabase.createClient(CONTA_URL, CONTA_KEY, { auth: { persistSession: false }, realtime: { params: { eventsPerSecond: 40 } } });
+  const eu = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const canal = sb.channel('x1-' + cod, { config: { presence: { key: eu } } });
+  const x = X1 = { sb, canal, jogando: false, env: 0, rival: null, alvo: null };
+  const desde = Date.now();
+  canal.on('presence', { event: 'sync' }, () => {
+    if (X1 !== x) return;
+    const st = canal.presenceState();
+    const ids = Object.keys(st).sort((a, b) => st[a][0].t - st[b][0].t || a.localeCompare(b));
+    if (x.jogando) {
+      if (x.rival && !ids.includes(x.rivalId) && !game.over) { toast('Seu amigo saiu da partida.', 4); kill(x.rival, null); }
+      return;
+    }
+    const i = ids.indexOf(eu);
+    if (i < 0) return;
+    if (i > 1) { msg('Sala cheia.'); x1Sair(); return; }
+    if (ids.length < 2) { msg(dono ? 'Código: ' + cod + '. Passe para seu amigo e espere.' : 'Sala ' + cod + ': esperando o outro jogador...'); return; }
+    x.jogando = true; x.rivalId = ids[1 - i];
+    x1Comecar(x, i, st[x.rivalId][0]);
+  });
+  canal.on('broadcast', { event: 'estado' }, ({ payload }) => { if (X1 === x) x.alvo = payload; });
+  canal.on('broadcast', { event: 'tiro' }, ({ payload }) => {
+    if (X1 !== x || !x.rival) return;
+    x.rival.fire = 0.12;
+    tracer(V(...payload.a), V(...payload.b), false);
+  });
+  canal.on('broadcast', { event: 'dano' }, ({ payload }) => { if (X1 === x && x.rival && !game.over) damage(game.human, payload.amt, x.rival); });
+  canal.on('broadcast', { event: 'morri' }, () => { if (X1 === x && x.rival && x.rival.alive && !game.over) kill(x.rival, game.human); });
+  canal.subscribe(st => {
+    if (X1 !== x) return;
+    if (st === 'SUBSCRIBED') canal.track({ t: desde, n: PF.nome || 'Jogador', look: LOBBY.look });
+    else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') msg('Falha na conexão. Tente de novo.');
+  });
+}
+function x1Comecar(x, lado, dados) {
+  const tela = $('x1-ov'); if (tela) tela.remove();
+  closeSkinScreen();
+  x.mapaAntes = mapaKey; mapaKey = 'campo';
+  SET.qual = $('qual').value;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * Q[SET.qual].px);
+  buildWorld();
+  Object.assign(game, { ents: [], phase: 'play', time: 0, planeT: 0, airdrops: [], supply: null, mapOpen: false, over: false, ally: null });
+  game.zone = { x: 0, z: 0, r: 720, phase: 0, t: 0, shrinking: false, s: 0, r0: 720 };
+  game.plane.visible = false;
+  feedList = []; $('feed').innerHTML = ''; $('planemsg').textContent = ''; $('mapov').classList.add('hide');
+  const eu = newEntity(true, PF.nome || 'Você', { look: LOBBY.look, wear: LOBBY.look.wear });
+  const rival = newEntity(false, dados.n, { look: dados.look, wear: dados.look.wear });
+  rival.remote = true;
+  [eu, rival].forEach((e, i) => {
+    const l = i === 0 ? lado : 1 - lado;
+    e.pos.set(l ? 18 : -18, 0, 0); e.pos.y = groundY(e.pos.x, 0);
+    e.yaw = l ? -Math.PI / 2 : Math.PI / 2;
+    e.state = 'ground'; e.grounded = true;
+    e.slots = [{ k: 'rifle', mag: WEAPONS.rifle.mag }, { k: 'smg', mag: WEAPONS.smg.mag }, null];
+    e.res = { rifle: 300, smg: 300 };
+    e.ch.root.position.copy(e.pos); e.ch.root.visible = true; e.canopy.visible = false; e.strings.visible = false;
+    game.ents.push(e);
+  });
+  game.human = eu; x.rival = rival;
+  CAM.yaw = eu.yaw - Math.PI; CAM.pitch = 0.15;
+  warmUpMatch();
+  $('lobby').classList.add('hide');
+  enterMatchUI();
+  toast('Duelo contra ' + dados.n + '!', 3);
+}
+function x1Estado(dt) {
+  X1.env += dt;
+  const e = game.human;
+  if (X1.env < 0.08 || !e) return;
+  X1.env = 0;
+  x1Enviar('estado', { p: [e.pos.x, e.pos.y, e.pos.z], yaw: e.yaw, move: e.move, run: e.run, crouch: e.crouch, aim: e.aim, cur: e.cur, mao: !!e.mao, hp: e.hp });
+}
+function x1Mover(e, dt) {
+  const a = X1 && X1.alvo; if (!a) return;
+  const k = Math.min(1, dt * 14);
+  e.pos.x += (a.p[0] - e.pos.x) * k; e.pos.y += (a.p[1] - e.pos.y) * k; e.pos.z += (a.p[2] - e.pos.z) * k;
+  e.yaw = lerpAng(e.yaw, a.yaw, k);
+  Object.assign(e, { move: a.move, run: a.run, crouch: a.crouch, aim: a.aim, cur: a.cur, mao: a.mao, hp: a.hp });
+}
+(function () {
+  const b = document.createElement('button');
+  b.className = 'btn'; b.id = 'btn-x1'; b.textContent = '1x1 ONLINE'; b.onclick = x1Tela;
+  $('btn-jogar').before(b);
+})();
+
 $('btn-jogar').addEventListener('click', () => {
   $('lobby').classList.add('hide');
   closeSkinScreen();
