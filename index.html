@@ -12806,7 +12806,7 @@ function abrirMapas() {
       mapaKey = k;
       try { localStorage.setItem('sobrev_mapa', k); } catch (e) {}
       mostraMapa();
-      abrirMapas();
+      showTab('Cor'); // fecha o painel e volta ao lobby
     });
     g.appendChild(card);
   });
